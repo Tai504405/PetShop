@@ -1,0 +1,790 @@
+import React, { useEffect, useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { 
+    ShoppingCartIcon, 
+    HeartIcon,
+    StarIcon,
+    TruckIcon,
+    ShieldCheckIcon,
+    ArrowPathIcon,
+    PhotoIcon,
+    VideoCameraIcon
+} from '@heroicons/react/24/outline';
+import { StarIcon as StarSolidIcon } from '@heroicons/react/24/solid';
+import { fetchProductById } from '../api/productApi';
+import { getProductReviews, createReview, updateReview } from '../api/reviewApi';
+import { addToWishlist, removeFromWishlist, isInWishlist } from '../api/wishlistApi';
+import ProductCard from '../components/product/ProductCard';
+import Button from '../components/common/Button';
+import BookingModal from '../components/service/BookingModal';
+import { useAuth } from '../context/AuthContext';
+import { useCart } from '../context/CartContext';
+import toast from 'react-hot-toast';
+
+export default function ProductDetailPage() {
+    const { id } = useParams();
+    const navigate = useNavigate();
+    const { user } = useAuth();
+    const { addItem } = useCart();
+    
+    const [product, setProduct] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [reviews, setReviews] = useState([]);
+    const [relatedProducts, setRelatedProducts] = useState([]);
+    const [quantity, setQuantity] = useState(1);
+    const [selectedImage, setSelectedImage] = useState(0);
+    const [inWishlist, setInWishlist] = useState(false);
+    const [showBookingModal, setShowBookingModal] = useState(false);
+    
+    // Check if product is on sale
+    const isOnSale = (product) => {
+        if (!product || !(product.salePrice || 0) || (product.salePrice || 0) <= 0) return false;
+        if (!product.saleStartDate || !product.saleEndDate) return false;
+        
+        const now = new Date();
+        const start = new Date(product.saleStartDate);
+        const end = new Date(product.saleEndDate);
+        
+        return now >= start && now <= end;
+    };
+    
+    // We'll calculate these values inside the render function when we have a product
+    
+    // Review form state
+    const [showReviewForm, setShowReviewForm] = useState(false);
+    const [newReview, setNewReview] = useState({
+        rating: 0,
+        comment: ''
+    });
+    const [reviewMedia, setReviewMedia] = useState([]);
+    
+    // Edit review state
+    const [editingReviewId, setEditingReviewId] = useState(null);
+    const [editReviewForm, setEditReviewForm] = useState({
+        rating: 5,
+        comment: ''
+    });
+    const [tempMediaFiles, setTempMediaFiles] = useState({});
+    
+    // Media viewer state
+    const [mediaViewer, setMediaViewer] = useState({
+        isOpen: false,
+        media: null,
+        mediaList: []
+    });
+    
+    useEffect(() => {
+        loadProductData();
+    }, [id]);
+
+    const loadProductData = async () => {
+        setLoading(true);
+        try {
+            console.log('Fetching product data for ID:', id);
+            const [productRes, reviewsRes] = await Promise.all([
+                fetchProductById(id),
+                getProductReviews(id).catch(() => ({ data: [] }))
+            ]);
+            
+            console.log('Product data received:', productRes.data);
+            console.log('Reviews data received:', reviewsRes.data);
+            
+            setProduct(productRes.data);
+            setReviews(reviewsRes.data || []);
+            
+            // Check if in wishlist
+            if (user) {
+                const wishlistRes = await isInWishlist(id).catch(() => ({ data: { isInWishlist: false } }));
+                setInWishlist(wishlistRes.data?.isInWishlist || false);
+            }
+            
+            // Load related products (same category or brand)
+            loadRelatedProducts(productRes.data);
+        } catch (error) {
+            console.error('Error loading product:', error);
+            toast.error('Không thể tải thông tin sản phẩm');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const loadRelatedProducts = async (currentProduct) => {
+        try {
+            // Check if currentProduct exists and has categoryIds
+            console.log('Loading related products for:', currentProduct);
+            if (!currentProduct || !currentProduct.categoryIds || currentProduct.categoryIds.length === 0) {
+                console.log('No category IDs found, setting empty related products');
+                setRelatedProducts([]);
+                return;
+            }
+            
+            // Use the first category ID for related products
+            const categoryId = currentProduct.categoryIds[0];
+            const { fetchProducts } = await import('../api/productApi');
+            const response = await fetchProducts({ 
+                categoryId: categoryId,
+                pageSize: 5 
+            });
+            console.log('Related products response:', response.data);
+            const filtered = (response.data || []).filter(p => p.id !== parseInt(id));
+            setRelatedProducts(filtered.slice(0, 4));
+        } catch (error) {
+            console.error('Error loading related products:', error);
+            setRelatedProducts([]); // Set empty array on error
+        }
+    };
+
+    // Function to fetch reviews separately
+    const fetchReviews = async () => {
+        try {
+            const reviewsRes = await getProductReviews(id).catch(() => ({ data: [] }));
+            setReviews(reviewsRes.data || []);
+        } catch (error) {
+            console.error('Error fetching reviews:', error);
+            setReviews([]);
+        }
+    };
+
+    const handleAddToCart = () => {
+        try {
+            addItem({ ...product, quantity });
+            toast.success(`Đã thêm ${quantity} sản phẩm vào giỏ hàng`);
+        } catch (error) {
+            console.error('Error adding to cart:', error);
+            toast.error('Không thể thêm sản phẩm vào giỏ hàng. Vui lòng thử lại sau!');
+        }
+    };
+
+    const handleBuyNow = () => {
+        try {
+            addItem({ ...product, quantity });
+            navigate('/cart');
+        } catch (error) {
+            console.error('Error adding to cart:', error);
+            toast.error('Không thể thêm sản phẩm vào giỏ hàng. Vui lòng thử lại sau!');
+        }
+    };
+
+    const handleBookingConfirm = (bookingDateTime) => {
+        // Add service to cart with booking date time
+        try {
+            addItem({ ...product, quantity: 1 }, 1, bookingDateTime);
+            toast.success(`Đã thêm dịch vụ vào giỏ hàng với lịch đặt: ${bookingDateTime.toLocaleString('vi-VN')}`);
+            setShowBookingModal(false);
+        } catch (error) {
+            console.error('Error adding service to cart:', error);
+            toast.error('Không thể thêm dịch vụ vào giỏ hàng. Vui lòng thử lại sau!');
+        }
+    };
+
+    const handleToggleWishlist = async () => {
+        if (!user) {
+            toast.error('Vui lòng đăng nhập để thêm vào yêu thích');
+            navigate('/login');
+            return;
+        }
+
+        try {
+            if (inWishlist) {
+                await removeFromWishlist(id);
+                setInWishlist(false);
+                toast.success('Đã xóa khỏi danh sách yêu thích');
+            } else {
+                await addToWishlist({ productId: parseInt(id) });
+                setInWishlist(true);
+                toast.success('Đã thêm vào danh sách yêu thích');
+            }
+        } catch (error) {
+            console.error('Error toggling wishlist:', error);
+            toast.error('Có lỗi xảy ra, vui lòng thử lại');
+        }
+    };
+
+    const handleCommentChange = (content) => {
+        try {
+            setNewReview({ ...newReview, comment: content });
+        } catch (error) {
+            console.error('Error updating comment content:', error);
+            toast.error('Có lỗi khi cập nhật nội dung. Vui lòng thử lại.');
+        }
+    };
+
+    const handleSubmitReview = async (e) => {
+        e.preventDefault();
+        if (!user) {
+          toast.error('Vui lòng đăng nhập để đánh giá sản phẩm');
+          return;
+        }
+
+        if (newReview.rating === 0) {
+          toast.error('Vui lòng chọn số sao đánh giá');
+          return;
+        }
+
+        try {
+          const reviewData = {
+            productId: product.id,
+            rating: newReview.rating,
+            content: newReview.comment
+          };
+
+          // Create the review first
+          const reviewResponse = await createReview(reviewData);
+          
+          // If we have media files, upload them
+          if (reviewMedia.length > 0) {
+            const { uploadReviewMedia } = await import('../api/reviewMediaApi');
+            const reviewId = reviewResponse.data.id;
+            
+            // Upload each media file
+            const uploadPromises = reviewMedia
+              .filter(media => media.isTemporary) // Only upload temporary files
+              .map(async (media) => {
+                try {
+                  const uploadData = {
+                    reviewId: reviewId,
+                    file: media.file
+                  };
+                  const response = await uploadReviewMedia(uploadData);
+                  return response.data;
+                } catch (uploadError) {
+                  console.error('Error uploading media:', uploadError);
+                  toast.error(`Lỗi khi tải lên file ${media.name}`);
+                  return null;
+                }
+              });
+            
+            // Wait for all uploads to complete
+            await Promise.all(uploadPromises);
+          }
+          
+          toast.success('Đánh giá đã được gửi thành công!');
+          
+          // Reset form
+          setNewReview({ rating: 0, comment: '' });
+          setReviewMedia([]);
+          setShowReviewForm(false);
+          
+          // Refresh reviews
+          fetchReviews();
+        } catch (error) {
+          console.error('Error submitting review:', error);
+          toast.error('Có lỗi xảy ra khi gửi đánh giá. Vui lòng thử lại.');
+        }
+      };
+
+    const calculateAverageRating = () => {
+        if (reviews.length === 0) return 0;
+        const sum = reviews.reduce((acc, review) => acc + review.rating, 0);
+        return (sum / reviews.length).toFixed(1);
+    };
+
+    const handleToggleReviewForm = () => {
+        console.log('Toggle review form clicked');
+        console.log('Current user:', user);
+        
+        if (!user) {
+            toast.error('Vui lòng đăng nhập để đánh giá');
+            navigate('/login');
+            return;
+        }
+        
+        setShowReviewForm(!showReviewForm);
+        // Reset form when closing
+        if (showReviewForm) {
+            setNewReview({ rating: 0, comment: '' });
+        }
+    };
+
+    // Function to handle file upload
+    const handleFileUpload = async (files) => {
+        const uploadedFiles = [];
+        
+        for (let i = 0; i < files.length; i++) {
+            const file = files[i];
+            
+            // Validate file type
+            const validTypes = ['image/jpeg', 'image/png', 'image/gif', 'video/mp4', 'video/quicktime'];
+            if (!validTypes.includes(file.type)) {
+                toast.error('Chỉ hỗ trợ file JPG, PNG, GIF, MP4, MOV');
+                continue;
+            }
+            
+            // Validate file size (10MB max)
+            if (file.size > 10 * 1024 * 1024) {
+                toast.error('Kích thước file tối đa là 10MB');
+                continue;
+            }
+            
+            // For now, we'll just add the file to state
+            // In a real implementation, you would upload to a server
+            const fileUrl = URL.createObjectURL(file);
+            uploadedFiles.push({
+                id: Date.now() + i,
+                file,
+                url: fileUrl,
+                type: file.type.startsWith('image/') ? 'image' : 'video',
+                name: file.name,
+                // Add temporary flag to distinguish from server files
+                isTemporary: true
+            });
+        }
+        
+        setReviewMedia(prev => [...prev, ...uploadedFiles]);
+        return uploadedFiles;
+    };
+
+    // Function to remove a media file
+    const removeMediaFile = (id) => {
+        setReviewMedia(prev => prev.filter(file => file.id !== id));
+    };
+
+    // Function to start editing a review
+    const startEditingReview = (review) => {
+        setEditingReviewId(review.id);
+        setEditReviewForm({
+            rating: review.rating || 5,
+            comment: review.comment || ''
+        });
+        // Initialize media files for this review (in a real implementation, you would load existing media files)
+        // For now, we'll just ensure the media files array exists for this review
+        if (!tempMediaFiles[review.id]) {
+            setTempMediaFiles(prev => ({
+                ...prev,
+                [review.id]: []
+            }));
+        }
+    };
+
+    // Function to cancel editing a review
+    const cancelEditingReview = () => {
+        setEditingReviewId(null);
+        setEditReviewForm({
+            rating: 5,
+            comment: ''
+        });
+    };
+
+    // Function to save edited review
+    const saveEditedReview = async (reviewId) => {
+        if (!user) {
+          toast.error('Vui lòng đăng nhập để chỉnh sửa đánh giá');
+          return;
+        }
+
+        try {
+          const reviewData = {
+            rating: editReviewForm.rating,
+            content: editReviewForm.comment
+          };
+
+          // Update the review
+          await updateReview(reviewId, reviewData);
+          
+          // If we have new media files, upload them
+          if (tempMediaFiles[editingReviewId] && tempMediaFiles[editingReviewId].length > 0) {
+            const { uploadReviewMedia } = await import('../api/reviewMediaApi');
+            
+            // Upload each new media file
+            const uploadPromises = tempMediaFiles[editingReviewId]
+              .filter(media => media.isTemporary) // Only upload temporary files
+              .map(async (media) => {
+                try {
+                  const uploadData = {
+                    reviewId: editingReviewId,
+                    file: media.file
+                  };
+                  const response = await uploadReviewMedia(uploadData);
+                  return response.data;
+                } catch (uploadError) {
+                  console.error('Error uploading media:', uploadError);
+                  toast.error(`Lỗi khi tải lên file ${media.name}`);
+                  return null;
+                }
+              });
+            
+            // Wait for all uploads to complete
+            await Promise.all(uploadPromises);
+          }
+          
+          toast.success('Đánh giá đã được cập nhật thành công!');
+          
+          // Reset edit state
+          setEditingReviewId(null);
+          setEditReviewForm({ rating: 5, comment: '' });
+          
+          // Refresh reviews
+          fetchReviews();
+        } catch (error) {
+          console.error('Error updating review:', error);
+          toast.error('Có lỗi xảy ra khi cập nhật đánh giá. Vui lòng thử lại.');
+        }
+      };
+
+    // Function to handle file upload for edit form
+    const handleEditFileUpload = async (files) => {
+        const uploadedFiles = [];
+        
+        for (let i = 0; i < files.length; i++) {
+            const file = files[i];
+            
+            // Validate file type
+            const validTypes = ['image/jpeg', 'image/png', 'image/gif', 'video/mp4', 'video/quicktime'];
+            if (!validTypes.includes(file.type)) {
+                toast.error('Chỉ hỗ trợ file JPG, PNG, GIF, MP4, MOV');
+                continue;
+            }
+            
+            // Validate file size (10MB max)
+            if (file.size > 10 * 1024 * 1024) {
+                toast.error('Kích thước file tối đa là 10MB');
+                continue;
+            }
+            
+            // For now, we'll just add the file to state
+            // In a real implementation, you would upload to a server
+            const fileUrl = URL.createObjectURL(file);
+            uploadedFiles.push({
+                id: Date.now() + i,
+                file,
+                url: fileUrl,
+                type: file.type.startsWith('image/') ? 'image' : 'video',
+                name: file.name,
+                // Add temporary flag to distinguish from server files
+                isTemporary: true
+            });
+        }
+        
+        // Add to existing media files for this review
+        setTempMediaFiles(prev => ({
+            ...prev,
+            [editingReviewId]: [...(prev[editingReviewId] || []), ...uploadedFiles]
+        }));
+        
+        return uploadedFiles;
+    };
+
+    // Function to remove a media file from edit form
+    const removeEditMediaFile = (id) => {
+        setTempMediaFiles(prev => ({
+            ...prev,
+            [editingReviewId]: prev[editingReviewId].filter(file => file.id !== id)
+        }));
+    };
+
+    // Media viewer functions
+    const openMediaViewer = (media, mediaList) => {
+        setMediaViewer({
+            isOpen: true,
+            media: media,
+            mediaList: mediaList || []
+        });
+    };
+
+    const closeMediaViewer = () => {
+        setMediaViewer({
+            isOpen: false,
+            media: null,
+            mediaList: []
+        });
+    };
+
+    if (loading) {
+        return (
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+                <div className="animate-pulse">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        <div className="aspect-square bg-gray-200 dark:bg-gray-700 rounded-xl"></div>
+                        <div className="space-y-4">
+                            <div className="h-8 bg-gray-200 dark:bg-gray-700 rounded w-3/4"></div>
+                            <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-1/2"></div>
+                            <div className="h-12 bg-gray-200 dark:bg-gray-700 rounded w-1/3"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    if (!product) {
+        return (
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center">
+                <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">
+                    Không tìm thấy sản phẩm
+                </h2>
+                <p className="text-gray-600 dark:text-gray-400 mb-4">
+                    Product ID: {id}
+                </p>
+                <Button onClick={() => navigate('/products')}>Quay lại danh sách sản phẩm</Button>
+            </div>
+        );
+    }
+
+    // Log product data for debugging
+    console.log('Rendering product:', product);
+
+    const images = (product.images && product.images.length > 0)
+        ? product.images.sort((a, b) => {
+            // Sort by isPrimary first, then by sortOrder
+            if (a.isPrimary && !b.isPrimary) return -1;
+            if (!a.isPrimary && b.isPrimary) return 1;
+            return (a.sortOrder || 0) - (b.sortOrder || 0);
+        }).map(img => {
+            console.log('Processing image:', img);
+            return img.url;
+        })
+        : (product.imageUrls || [
+            `https://placehold.co/800x800/14b8a6/ffffff?text=${encodeURIComponent(product.name || 'Product')}`
+        ]);
+
+    return (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+            
+            {loading ? (
+                <div className="animate-pulse">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        <div className="aspect-square bg-gray-200 dark:bg-gray-700 rounded-xl"></div>
+                        <div className="space-y-4">
+                            <div className="h-8 bg-gray-200 dark:bg-gray-700 rounded w-3/4"></div>
+                            <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-1/2"></div>
+                            <div className="h-12 bg-gray-200 dark:bg-gray-700 rounded w-1/3"></div>
+                        </div>
+                    </div>
+                </div>
+            ) : !product ? (
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center">
+                    <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">
+                        Không tìm thấy sản phẩm
+                    </h2>
+                    <p className="text-gray-600 dark:text-gray-400 mb-4">
+                        Product ID: {id}
+                    </p>
+                    <Button onClick={() => navigate('/products')}>Quay lại danh sách sản phẩm</Button>
+                </div>
+            ) : (
+                // Full product display when we have a product
+                <div>
+                    {/* Calculate sale values only when we have a product */}
+                    {(() => {
+                        const onSale = isOnSale(product);
+                        const displayPrice = onSale ? (product.salePrice || 0) : (product.price || 0);
+                        const discountPercentage = onSale ? Math.round((((product.price || 0) - (product.salePrice || 0)) / (product.price || 1)) * 100) : 0;
+                        
+                        // Log product data for debugging
+                        console.log('Rendering product:', product);
+                        
+                        const images = (product.images && product.images.length > 0)
+                            ? product.images.sort((a, b) => {
+                                // Sort by isPrimary first, then by sortOrder
+                                if (a.isPrimary && !b.isPrimary) return -1;
+                                if (!a.isPrimary && b.isPrimary) return 1;
+                                return (a.sortOrder || 0) - (b.sortOrder || 0);
+                            }).map(img => {
+                                console.log('Processing image:', img);
+                                return img.url;
+                            })
+                            : (product.imageUrls || [
+                                `https://placehold.co/800x800/14b8a6/ffffff?text=${encodeURIComponent(product.name || 'Product')}`
+                            ]);
+                        
+                        return (
+                            <div>
+                                {/* Product Details */}
+                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 mb-12">
+                                    {/* Images */}
+                                    <div>
+                                        <div className="aspect-square rounded-2xl overflow-hidden bg-gray-100 dark:bg-gray-800 mb-4">
+                                            <img 
+                                                src={images[selectedImage]} 
+                                                alt={product.name} 
+                                                className="w-full h-full object-cover"
+                                            />
+                                        </div>
+                                        <div className="grid grid-cols-4 gap-3">
+                                            {images.map((img, idx) => (
+                                                <button
+                                                    key={idx}
+                                                    onClick={() => setSelectedImage(idx)}
+                                                    className={`aspect-square rounded-lg overflow-hidden border-2 ${
+                                                        selectedImage === idx 
+                                                            ? 'border-primary-500' 
+                                                            : 'border-transparent hover:border-gray-300'
+                                                    }`}
+                                                >
+                                                    <img src={img} alt={`${product.name} ${idx + 1}`} className="w-full h-full object-cover" />
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    {/* Product Info */}
+                                    <div>
+                                        <div className="flex items-start justify-between mb-4">
+                                            <div>
+                                                <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">
+                                                    {product.name || 'Sản phẩm không xác định'}
+                                                </h1>
+                                                <p className="text-gray-600 dark:text-gray-400">
+                                                    Thương hiệu: <span className="font-medium">{product.brandName || 'Không xác định'}</span>
+                                                </p>
+                                            </div>
+                                            <button
+                                                onClick={handleToggleWishlist}
+                                                className="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                                            >
+                                                <HeartIcon 
+                                                    className={`h-6 w-6 ${inWishlist ? 'fill-red-500 text-red-500' : 'text-gray-400'}`}
+                                                />
+                                            </button>
+                                        </div>
+
+                                        {/* Rating */}
+                                        <div className="flex items-center gap-2 mb-6">
+                                            <div className="flex items-center">
+                                                {[...Array(5)].map((_, i) => (
+                                                    <StarSolidIcon
+                                                        key={i}
+                                                        className={`h-5 w-5 ${
+                                                            i < Math.floor(calculateAverageRating())
+                                                                ? 'text-yellow-400'
+                                                                : 'text-gray-300'
+                                                        }`}
+                                                    />
+                                                ))}
+                                            </div>
+                                            <span className="text-sm text-gray-600 dark:text-gray-400">
+                                                {calculateAverageRating()} ({(reviews || []).length} đánh giá)
+                                            </span>
+                                        </div>
+
+                                        {/* Price */}
+                                        <div className="mb-6">
+                                            <div className="flex items-baseline gap-3 flex-wrap">
+                                                <span className="text-4xl font-bold text-primary-600">
+                                                    {displayPrice.toLocaleString('vi-VN')} ₫
+                                                </span>
+                                                {onSale && (
+                                                    <>
+                                                        <span className="text-2xl text-gray-400 line-through">
+                                                            {(product.price || 0).toLocaleString('vi-VN')} ₫
+                                                        </span>
+                                                        <span className="px-3 py-1 bg-gradient-to-r from-danger-600 to-danger-500 text-white text-sm font-bold rounded-full">
+                                                            Giảm {discountPercentage}%
+                                                        </span>
+                                                    </>
+                                                )}
+                                                {product.isFeatured && (
+                                                    <span className="px-3 py-1 bg-secondary-100 text-secondary-700 text-sm font-medium rounded-full">
+                                                        Nổi bật
+                                                    </span>
+                                                )}
+                                            </div>
+                                            {onSale && (
+                                                <p className="text-sm text-gray-500 dark:text-gray-400 mt-2">
+                                                    🎉 Khuyến mãi có hiệu lực đến {product.saleEndDate ? new Date(product.saleEndDate).toLocaleDateString('vi-VN') : 'không xác định'}
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        {/* Description */}
+                                        <div className="mb-6">
+                                            <h3 className="text-lg font-semibold mb-2">Mô tả sản phẩm</h3>
+                                            <p className="text-gray-700 dark:text-gray-300 leading-relaxed">
+                                                {product.description || 'Sản phẩm chất lượng cao cho thú cưng của bạn.'}
+                                            </p>
+                                        </div>
+
+                                        {/* Service-specific content */}
+                                        {product.isService ? (
+                                            <div className="mb-8">
+                                                <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-xl p-6">
+                                                    <h3 className="text-lg font-semibold text-blue-800 dark:text-blue-200 mb-3">
+                                                        Thông tin dịch vụ
+                                                    </h3>
+                                                    <p className="text-blue-700 dark:text-blue-300 mb-4">
+                                                        Đây là một dịch vụ chăm sóc thú cưng. Vui lòng đặt lịch để sử dụng dịch vụ này.
+                                                    </p>
+                                                    
+                                                    <Button 
+                                                        size="lg" 
+                                                        className="w-full bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 text-white font-semibold shadow-md hover:shadow-lg"
+                                                        onClick={() => setShowBookingModal(true)}
+                                                    >
+                                                        Đặt lịch ngay
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <>
+                                                {/* Stock Status */}
+                                                <div className="mb-6">
+                                                    <p className="text-sm">
+                                                        Tình trạng: {' '}
+                                                        <span className={`font-medium ${(product.quantity || 0) > 0 ? 'text-green-600' : 'text-red-600'}`}>
+                                                            {(product.quantity || 0) > 0 ? `Còn hàng (${product.quantity || 0} sản phẩm)` : 'Hết hàng'}
+                                                        </span>
+                                                    </p>
+                                                </div>
+
+                                                {/* Quantity Selector */}
+                                                <div className="mb-6">
+                                                    <label className="block text-sm font-medium mb-2">Số lượng</label>
+                                                    <div className="flex items-center gap-3">
+                                                        <button
+                                                            onClick={() => setQuantity(Math.max(1, quantity - 1))}
+                                                            className="w-10 h-10 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700"
+                                                        >
+                                                            -
+                                                        </button>
+                                                        <input
+                                                            type="number"
+                                                            value={quantity}
+                                                            onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 1))}
+                                                            className="w-20 text-center rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2"
+                                                        />
+                                                        <button
+                                                            onClick={() => setQuantity(quantity + 1)}
+                                                            className="w-10 h-10 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700"
+                                                        >
+                                                            +
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                {/* Actions */}
+                                                <div className="flex gap-3 mb-8">
+                                                    {product.isService ? (
+                                                        // For services, show only one button
+                                                        <Button 
+                                                            size="lg" 
+                                                            className="flex-1 bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 text-white font-semibold shadow-md hover:shadow-lg"
+                                                            onClick={handleAddToCart}
+                                                            disabled={(product.quantity || 0) === 0}
+                                                        >
+                                                            <ShoppingCartIcon className="h-5 w-5 mr-2" />
+                                                            Đặt lịch
+                                                        </Button>
+                                                    ) : (
+                                                        // For regular products, show both buttons
+                                                        <>
+                                                            <Button 
+                                                                size="lg" 
+                                                                className="flex-1 bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 text-white font-semibold shadow-md hover:shadow-lg"
+                                                                onClick={handleAddToCart}
+                                                                disabled={(product.quantity || 0) === 0}
+                                                            >
+                                                                <ShoppingCartIcon className="h-5 w-5 mr-2" />
+                                                                Thêm vào giỏ
+                                                            </Button>
+                                                            <Button 
+                                                                size="lg" 
+                                                                variant="secondary"
+                                                                className="flex-1 bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 text-white font-semibold shadow-md hover:shadow-lg"
+                                                                onClick={handleBuyNow}
+                                                                disabled={(product.quantity || 0) === 0}
+                                                            >
+                                                                Mua ngay
+                                                            </Button>
+                                                        </>
+                                                    )}
+                                                </div>

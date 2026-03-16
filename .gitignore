@@ -1,0 +1,24 @@
+# .NET
+bin/
+obj/
+*.user
+appsettings.Development.json
+*.log
+*.txt
+*.sql
+!Migrations/*.cs
+api_log*
+ef_error*
+pending_migrations*
+master_schema_fix.sql
+fix_booking_items.sql
+
+# Node.js
+node_modules/
+dist/
+.env
+.cursor/
+
+# OS
+.DS_Store
+Thumbs.db

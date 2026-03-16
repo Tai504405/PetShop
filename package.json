@@ -1,0 +1,19 @@
+{
+  "name": "petivo-project",
+  "version": "1.0.0",
+  "description": "Pet Shop E-commerce Platform",
+  "scripts": {
+    "dev": "cd PetShop/petshop-client && npm run dev",
+    "build": "cd PetShop/petshop-client && npm run build",
+    "start-api": "cd PetShop/PetShopAPI && dotnet run",
+    "start-payos": "node server.js"
+  },
+  "dependencies": {
+    "@payos/node": "^1.0.10",
+    "axios": "^1.7.9",
+    "body-parser": "^1.20.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2"
+  }
+}
